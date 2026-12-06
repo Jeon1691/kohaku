@@ -6,10 +6,19 @@ const N = 256;
 const Q = 8380417;
 const D = 13;
 
-const { NTT } = genCrystals({
-    N, Q, F: 8347681, ROOT_OF_UNITY: 1753,
+// 256^-1 mod q and the 512th root of unity (FIPS 204, Algorithms 41 and 42)
+const N_INV_MOD_Q = 8347681;
+const ROOT_OF_UNITY = 1753;
+// Bits per coefficient in the uint256 words passed to the verifier's setKey
+const COMPACT_BITS = 32;
+const K = 4;
+const L = 4;
+
+/** Forward/inverse NTT over Z_q, shared with the ML-DSA ETH signer (mldsaeth.js). */
+export const { NTT } = genCrystals({
+    N, Q, F: N_INV_MOD_Q, ROOT_OF_UNITY,
     newPoly: (n) => new Int32Array(n),
-    isKyber: false, brvBits: 8,
+    isKyber: false, brvBits: 8, // log2(N)
 });
 
 function polyShiftl(p) {
@@ -69,11 +78,10 @@ function polyDecode10Bits(bytes) {
 }
 
 /**
- * Decode ML-DSA-44 public key into { rho, t1, tr }.
+ * Split an ML-DSA-44 public key into rho and t1. Shared by both hash variants.
  */
-export function decodePublicKey(publicKey) {
+export function unpackPublicKey(publicKey) {
     const RHO_BYTES    = 32;
-    const K            = 4;
     const T1_POLY_BYTES = 320;
 
     if (publicKey.length !== RHO_BYTES + K * T1_POLY_BYTES)
@@ -86,7 +94,14 @@ export function decodePublicKey(publicKey) {
         const offset = RHO_BYTES + i * T1_POLY_BYTES;
         t1.push(polyDecode10Bits(publicKey.slice(offset, offset + T1_POLY_BYTES)));
     }
+    return { rho, t1 };
+}
 
+/**
+ * Decode ML-DSA-44 public key into { rho, t1, tr }.
+ */
+export function decodePublicKey(publicKey) {
+    const { rho, t1 } = unpackPublicKey(publicKey);
     const tr = shake256(new Uint8Array(publicKey), { dkLen: 64 });
     return { rho, t1, tr };
 }
@@ -122,17 +137,24 @@ export function compact_poly_256(coeffs, m) {
     return b;
 }
 
-export function to_expanded_encoded_bytes(publicKey) {
-    const { rho, t1, tr } = decodePublicKey(publicKey);
+/**
+ * Encode an expanded public key for the ZKNOX ML-DSA verifiers' setKey:
+ * abi.encode(bytes aHat, bytes tr, bytes t1) with t1 * 2^d in the NTT domain.
+ * The NIST and ETH variants differ only in how aHat and tr are derived.
+ * @param {Int32Array[][]} aHat - K x L matrix in the NTT domain
+ * @param {Uint8Array} tr - 64-byte public key hash
+ * @param {Int32Array[]} t1 - t1 as unpacked from the public key (modified in place)
+ * @returns {string} hex
+ */
+export function encodeExpandedKey(aHat, tr, t1) {
     t1.forEach(poly => NTT.encode(polyShiftl(poly)));
 
-    const A_hat = recoverAhat(rho, 4, 4);
-    const A_hat_compact = compact_module_256(A_hat, 32);
+    const A_hat_compact = compact_module_256(aHat, COMPACT_BITS);
     const A_hat_stringified = A_hat_compact.map(row =>
         row.map(col => col.map(val => val.toString()))
     );
 
-    const t1_compact = compact_module_256([t1], 32)[0];
+    const t1_compact = compact_module_256([t1], COMPACT_BITS)[0];
     const t1_stringified = t1_compact.map(row =>
         row.map(val => val.toString())
     );
@@ -141,4 +163,9 @@ export function to_expanded_encoded_bytes(publicKey) {
     const aHatEncoded = abiCoder.encode(["uint256[][][]"], [A_hat_stringified]);
     const t1Encoded   = abiCoder.encode(["uint256[][]"], [t1_stringified]);
     return abiCoder.encode(["bytes", "bytes", "bytes"], [aHatEncoded, tr, t1Encoded]);
+}
+
+export function to_expanded_encoded_bytes(publicKey) {
+    const { rho, t1, tr } = decodePublicKey(publicKey);
+    return encodeExpandedKey(recoverAhat(rho, K, L), tr, t1);
 }

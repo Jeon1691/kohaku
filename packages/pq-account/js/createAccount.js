@@ -1,8 +1,10 @@
 import { ethers } from 'ethers';
 import { nttCompact, redirectConsole, explorerTxUrl } from './utils.js';
 import { to_expanded_encoded_bytes } from './utils_mldsa.js';
+import { toExpandedEncodedBytes as toMldsaethExpandedEncodedBytes } from './mldsaeth.js';
 import * as softEcdsaKeygen from './software-signer/ecdsaKeygen.js';
 import * as softMldsaKeygen from './software-signer/mldsaKeygen.js';
+import * as softMldsaethKeygen from './software-signer/mldsaethKeygen.js';
 import * as softFalconKeygen from './software-signer/falconKeygen.js';
 import {
     openTransport,
@@ -48,6 +50,19 @@ function toFalconEncodedBytes(falconPublicKey) {
 
 // ─── Main flow ──────────────────────────────────────────────────────────
 
+// Post-quantum algorithm ('mldsa' | 'mldsaeth' | 'falcon') → software keygen and setKey encoder
+const SOFTWARE_KEYGENS = { mldsa: softMldsaKeygen, mldsaeth: softMldsaethKeygen, falcon: softFalconKeygen };
+const KEY_ENCODERS = {
+    mldsa: to_expanded_encoded_bytes,
+    mldsaeth: toMldsaethExpandedEncodedBytes,
+    falcon: toFalconEncodedBytes,
+};
+
+function byAlgo(table, pqAlgo) {
+    if (!Object.hasOwn(table, pqAlgo)) throw new Error("Unsupported post-quantum algorithm: " + pqAlgo);
+    return table[pqAlgo];
+}
+
 async function main(mode) {
     const factoryAddress = document.getElementById('factory').textContent.trim();
     if (!factoryAddress || factoryAddress === '\u2014') {
@@ -56,14 +71,14 @@ async function main(mode) {
     }
 
     const accountMode = document.getElementById('accountMode')?.value || 'mldsa_k1';
-    const pqAlgo = accountMode.startsWith('falcon') ? 'falcon' : 'mldsa';
+    const pqAlgo = accountMode.split('_')[0];   // 'mldsa' | 'mldsaeth' | 'falcon'
 
     let provider, signer, transport;
 
     try {
         if (mode === 'ledger') {
-            if (pqAlgo === 'falcon') {
-                console.error("Falcon is only available in software mode.");
+            if (pqAlgo !== 'mldsa') {
+                console.error(accountMode + " is only available in software mode.");
                 return;
             }
 
@@ -152,17 +167,11 @@ async function main(mode) {
 
             preQuantumPubKey = await softEcdsaKeygen.getAddress({ privateKey: preQuantumSeed });
 
-            if (pqAlgo === 'falcon') {
-                pqPublicKey = await softFalconKeygen.getPublicKey({ postQuantumSeed });
-            } else {
-                pqPublicKey = await softMldsaKeygen.getPublicKey({ postQuantumSeed });
-            }
+            pqPublicKey = await byAlgo(SOFTWARE_KEYGENS, pqAlgo).getPublicKey({ postQuantumSeed });
         }
 
         // Encode keys for the contract
-        const postQuantumPubKey = pqAlgo === 'falcon'
-            ? toFalconEncodedBytes(pqPublicKey)
-            : to_expanded_encoded_bytes(pqPublicKey);
+        const postQuantumPubKey = byAlgo(KEY_ENCODERS, pqAlgo)(pqPublicKey);
 
         // Deploy
         console.log("📦 Deploying ERC-4337 account (" + accountMode + ")...");
@@ -206,13 +215,13 @@ function setup() {
         output.textContent = '⚠️ No browser wallet detected. Use Ledger mode or install MetaMask/Rabby.\n';
     }
 
-    // Disable Ledger button when Falcon is selected
+    // Disable Ledger button for software-only modes (Falcon, ML-DSA ETH)
     const accountModeSelect = document.getElementById('accountMode');
     if (accountModeSelect && deployLedgerBtn) {
         accountModeSelect.addEventListener('change', () => {
-            const isFalcon = accountModeSelect.value.startsWith('falcon');
-            deployLedgerBtn.disabled = isFalcon;
-            deployLedgerBtn.title = isFalcon ? 'Falcon is only available in software mode' : '';
+            const softwareOnly = !accountModeSelect.value.startsWith('mldsa_');
+            deployLedgerBtn.disabled = softwareOnly;
+            deployLedgerBtn.title = softwareOnly ? 'This account mode is only available in software mode' : '';
         });
     }
 

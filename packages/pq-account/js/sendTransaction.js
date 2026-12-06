@@ -12,25 +12,34 @@ import {
 } from './userOperation.js';
 
 import * as softMldsa  from './software-signer/mldsaSigner.js';
+import * as softMldsaeth from './software-signer/mldsaethSigner.js';
 import * as softFalcon from './software-signer/falconSigner.js';
 import * as softEcdsa  from './software-signer/ecdsaSigner.js';
 import * as hwMldsa    from './hardware-signer/mldsaSigner.js';
 import * as hwEcdsa    from './hardware-signer/ecdsaSigner.js';
 
+// Post-quantum algorithm → software signer and log label
+const SOFTWARE_PQ_SIGNERS = { mldsa: softMldsa, mldsaeth: softMldsaeth, falcon: softFalcon };
+const ALGO_LABELS = { mldsa: 'ML-DSA-44', mldsaeth: 'ML-DSA-44 (ETH)', falcon: 'Falcon-512' };
+
 /**
  * Return the correct { pq, ecdsa } signer pair.
  */
 function getSigners(mode, pqAlgo) {
-    if (mode === 'ledger') return { pq: hwMldsa, ecdsa: hwEcdsa };
+    if (!Object.hasOwn(SOFTWARE_PQ_SIGNERS, pqAlgo)) throw new Error("Unsupported post-quantum algorithm: " + pqAlgo);
+    if (mode === 'ledger') {
+        if (pqAlgo !== 'mldsa') throw new Error(pqAlgo + " is only available in software mode");
+        return { pq: hwMldsa, ecdsa: hwEcdsa };
+    }
     return {
-        pq:    pqAlgo === 'falcon' ? softFalcon : softMldsa,
+        pq:    SOFTWARE_PQ_SIGNERS[pqAlgo],
         ecdsa: softEcdsa,
     };
 }
 
 /**
  * Dummy PQ signature length for gas estimation.
- * ML-DSA-44 = 2420 B, Falcon-512 ≈ 1064 B.
+ * ML-DSA-44 (both variants) = 2420 B, Falcon-512 ≈ 1064 B.
  */
 function pqDummySigLen(pqAlgo) {
     return pqAlgo === 'falcon' ? 1064 : 2420;
@@ -54,7 +63,7 @@ export async function sendERC4337Transaction(
     provider, bundlerUrl, pqAlgo = 'mldsa'
 ) {
     const { pq, ecdsa } = getSigners(signingMode, pqAlgo);
-    const algoLabel = pqAlgo === 'falcon' ? 'Falcon-512' : 'ML-DSA-44';
+    const algoLabel = ALGO_LABELS[pqAlgo];
 
     try {
         const network = await provider.getNetwork();
@@ -190,14 +199,14 @@ function setup() {
     signingModeRadios.forEach(r => r.addEventListener('change', updateSeedVisibility));
     updateSeedVisibility();
 
-    // Disable Ledger radio when Falcon is selected
+    // Disable Ledger radio for software-only algorithms (Falcon, ML-DSA ETH)
     const pqAlgoSelect = document.getElementById('pqAlgo');
     const ledgerRadio  = document.getElementById('modeLedger');
     if (pqAlgoSelect && ledgerRadio) {
         pqAlgoSelect.addEventListener('change', () => {
-            const isFalcon = pqAlgoSelect.value === 'falcon';
-            ledgerRadio.disabled = isFalcon;
-            if (isFalcon && ledgerRadio.checked) {
+            const softwareOnly = pqAlgoSelect.value !== 'mldsa';
+            ledgerRadio.disabled = softwareOnly;
+            if (softwareOnly && ledgerRadio.checked) {
                 document.getElementById('modeSoft').checked = true;
                 updateSeedVisibility();
             }

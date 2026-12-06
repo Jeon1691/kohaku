@@ -243,6 +243,7 @@
             <select id="pqAlgo">
                 <option value="mldsa">ML-DSA-44</option>
                 <option value="falcon">Falcon-512 (software only)</option>
+                <option value="mldsaeth">ML-DSA-44 ETH (Keccak) (software only)</option>
             </select>
             <small>Must match the algorithm used when the account was created</small>
         </div>
@@ -314,7 +315,7 @@
             });
         }
 
-        // ── PQ algorithm change → update labels + disable Ledger if Falcon ──
+        // ── PQ algorithm change → update labels + disable Ledger for software-only algorithms ──
         const pqAlgoSelect = document.getElementById('pqAlgo');
         const pqSeedLabel  = document.getElementById('pqSeedLabel');
         const ledgerRadio  = document.getElementById('modeLedger');
@@ -323,6 +324,7 @@
         if (pqAlgoSelect) {
             pqAlgoSelect.addEventListener('change', () => {
                 const isFalcon = pqAlgoSelect.value === 'falcon';
+                const softwareOnly = pqAlgoSelect.value !== 'mldsa';
 
                 // Update seed label
                 if (pqSeedLabel) {
@@ -333,8 +335,8 @@
 
                 // Disable/enable Ledger radio
                 if (ledgerRadio) {
-                    ledgerRadio.disabled = isFalcon;
-                    if (isFalcon && ledgerRadio.checked) {
+                    ledgerRadio.disabled = softwareOnly;
+                    if (softwareOnly && ledgerRadio.checked) {
                         softRadio.checked = true;
                         softRadio.dispatchEvent(new Event('change', { bubbles: true }));
                     }

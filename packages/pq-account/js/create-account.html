@@ -292,7 +292,22 @@
 
         function updateFactory(networkKey, accountMode) {
             const factorySpan = document.getElementById('factory');
-            accountMode = accountMode || document.getElementById('accountMode')?.value || 'mldsa_k1';
+            const modeSelect = document.getElementById('accountMode');
+
+            // Only offer account types that have a factory on this network
+            if (modeSelect) {
+                const accounts = deployments[networkKey]?.accounts ?? {};
+                for (const option of modeSelect.options) option.disabled = !accounts[option.value];
+                const firstAvailable = [...modeSelect.options].find(option => !option.disabled);
+                if (modeSelect.selectedOptions[0]?.disabled && firstAvailable) {
+                    modeSelect.value = firstAvailable.value;
+                    // The change handler updates the factory, the notices and the Ledger button
+                    modeSelect.dispatchEvent(new Event('change'));
+                    return;
+                }
+            }
+
+            accountMode = accountMode || modeSelect?.value || 'mldsa_k1';
             if (networkKey && deployments[networkKey] && deployments[networkKey].accounts[accountMode]) {
                 factorySpan.textContent = deployments[networkKey].accounts[accountMode].address;
             } else {
@@ -311,6 +326,7 @@
             <select id="accountMode">
                 <option value="mldsa_k1">ML-DSA-44 + ECDSA-K1</option>
                 <option value="falcon_k1">Falcon-512 + ECDSA-K1 (software only)</option>
+                <option value="mldsaeth_k1">ML-DSA-44 ETH (Keccak) + ECDSA-K1 (software only)</option>
             </select>
             <small>Choose the account type / key scheme</small>
         </div>
@@ -400,16 +416,17 @@
             if (window.__updateFactory) window.__updateFactory(networkKey, accountModeSelect.value);
 
             const isFalcon = accountModeSelect.value.startsWith('falcon');
+            const softwareOnly = !accountModeSelect.value.startsWith('mldsa_');
             falconNotice.style.display = isFalcon ? 'block' : 'none';
             pqSeedHint.textContent = isFalcon
                 ? '32 bytes (64 hex characters) for Falcon-512 key generation'
                 : '32 bytes (64 hex characters) for ML-DSA-44 key generation';
 
             // Disable/enable Ledger button
-            modeLedger.disabled = isFalcon;
+            modeLedger.disabled = softwareOnly;
 
-            // If Falcon selected and currently on Ledger panel, switch to Hot
-            if (isFalcon && modeLedger.classList.contains('active')) {
+            // If a software-only mode is selected and currently on Ledger panel, switch to Hot
+            if (softwareOnly && modeLedger.classList.contains('active')) {
                 modeHot.click();
             }
         });
